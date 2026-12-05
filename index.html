@@ -98,7 +98,8 @@
         <select id="selConf"><option value="high">High confidence</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>
       </div>
       <input type="text" id="txtNote" placeholder="Note (optional): e.g. contour rows visible, terraces, gilgai mottling">
-      <div class="row"><button id="btnSkip">Skip</button></div>
+      <div class="row"><button id="btnZoomPatch">Zoom to patch</button><button id="btnSkip">Skip</button></div>
+      <p class="note">The patch to label is outlined in <b style="color:#E0218A">magenta</b>. Drag the swipe bar to compare 1951 (left) with today (right). Clicking a label saves it and loads the next patch.</p>
       <p class="note" id="labelCount">Labelled this session: 0</p>
     </div>
 
@@ -161,6 +162,14 @@ require([
     if (eo) { eoLayer = eo; webmap.remove(eo); }
     webmap.addMany([hist1951, sketchLayer]);
     view.map = webmap;
+    // Coming back from the UTD sign-in page: finish what the user clicked before the redirect.
+    let resume = null;
+    try { resume = sessionStorage.getItem("bp_resume"); sessionStorage.removeItem("bp_resume"); } catch (_) {}
+    if (resume && APP_ID) {
+      view.when(() => IdentityManager.checkSignInStatus(PORTAL_URL + "/sharing").then(() => {
+        document.getElementById(resume === "label" ? "btnLabel" : "btnEO").click();
+      }).catch(() => {}));
+    }
   });
 
   view.ui.add(new Home({ view }), "top-left");
@@ -220,7 +229,9 @@ require([
       return;
     }
     try {
+      try { sessionStorage.setItem("bp_resume", "eo"); } catch (_) {}
       await IdentityManager.getCredential(PORTAL_URL + "/sharing");
+      try { sessionStorage.removeItem("bp_resume"); } catch (_) {}
       eoLayer.renderer = {
         type: "simple",
         symbol: { type: "simple-fill", color: [0, 0, 0, 0], outline: { color: [255, 59, 48, 1], width: 2 } }
@@ -480,12 +491,15 @@ require([
     if (labelLayer) {                                   // stop
       labelLayer = null; panel.style.display = "none";
       if (labelHighlight) labelHighlight.remove();
+      view.graphics.removeAll(); currentPatch = null;
       btn.classList.remove("active"); btn.textContent = "Start labelling (UTD sign-in)";
       return;
     }
     if (!LABELS_URL) { alert("Set LABELS_URL in index.html to the patch_labels_1951 layer URL first."); return; }
     try {
+      try { sessionStorage.setItem("bp_resume", "label"); } catch (_) {}
       await IdentityManager.getCredential(PORTAL_URL + "/sharing");
+      try { sessionStorage.removeItem("bp_resume"); } catch (_) {}
       labelLayer = new FeatureLayer({ url: LABELS_URL });
       await labelLayer.load();
       const done = await labelLayer.queryFeatures({ where: "patch_id > 0", outFields: ["patch_id"], returnGeometry: false });
@@ -513,7 +527,20 @@ require([
     const lv = await view.whenLayerView(candidateLayer);
     if (labelHighlight) labelHighlight.remove();
     labelHighlight = lv.highlight(currentPatch);
+    showPatchOutline(currentPatch.geometry);
+    if (swipe) swipe.position = 75;                   // mostly 1951, today's imagery on the right
   }
+
+  function showPatchOutline(geom) {
+    view.graphics.removeAll();
+    view.graphics.addMany([
+      new Graphic({ geometry: geom, symbol: { type: "simple-fill", color: [0, 0, 0, 0], outline: { color: [255, 255, 255, 1], width: 7 } } }),
+      new Graphic({ geometry: geom, symbol: { type: "simple-fill", color: [224, 33, 138, 0.12], outline: { color: [224, 33, 138, 1], width: 3.5 } } })
+    ]);
+  }
+  document.getElementById("btnZoomPatch").addEventListener("click", () => {
+    if (currentPatch) view.goTo(currentPatch.geometry.extent.expand(3));
+  });
 
   document.querySelectorAll("#labelPanel .row button[data-v]").forEach((b) =>
     b.addEventListener("click", async () => {
