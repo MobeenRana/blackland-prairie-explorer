@@ -99,7 +99,7 @@
       </div>
       <input type="text" id="txtNote" placeholder="Note (optional): e.g. contour rows visible, terraces, gilgai mottling">
       <div class="row"><button id="btnZoomPatch">Zoom to patch</button><button id="btnSkip">Skip</button></div>
-      <p class="note">The patch to label is outlined in <b style="color:#E0218A">magenta</b>. Drag the swipe bar to compare 1951 (left) with today (right). Clicking a label saves it and loads the next patch.</p>
+      <p class="note">The patch to label is outlined in <b style="color:#E0218A">magenta</b>. Drag the swipe bar to compare 1951 (left) with today (right). You can also click any Collin patch on the map to label it. Clicking a label saves it and loads the next patch.</p>
       <p class="note" id="labelCount">Labelled this session: 0</p>
     </div>
 
@@ -494,7 +494,7 @@ require([
     if (labelLayer) {                                   // stop
       labelLayer = null; panel.style.display = "none";
       if (labelHighlight) labelHighlight.remove();
-      view.graphics.removeAll(); currentPatch = null;
+      view.graphics.removeAll(); currentPatch = null; view.popupEnabled = true;
       btn.classList.remove("active"); btn.textContent = "Start labelling (UTD sign-in)";
       return;
     }
@@ -510,6 +510,7 @@ require([
     } catch (err) { labelLayer = null; alert("Could not open the label layer: " + err.message); return; }
     if (eoLayer && webmap.layers.includes(eoLayer)) document.getElementById("btnEO").click();  // keep it blind
     await setSwipe(true, false);
+    view.popupEnabled = false; view.closePopup?.();
     panel.style.display = "block"; btn.classList.add("active"); btn.textContent = "Stop labelling";
     nextPatch();
   });
@@ -522,17 +523,40 @@ require([
       where, outFields: ["*"], returnGeometry: true, orderByFields: ["patch_id"],
       start: Math.floor(Math.random() * n), num: 1
     });
-    currentPatch = res.features[0];
+    await setCurrentPatch(res.features[0], n, true);
+  }
+
+  // Make a patch the one being labelled (random pick, or one the user clicked).
+  async function setCurrentPatch(feature, n, zoom) {
+    currentPatch = feature;
     const a = currentPatch.attributes;
     document.getElementById("labelInfo").innerHTML =
       `Patch <b>#${a.patch_id}</b> · ${a.area_ha} ha · ${n.toLocaleString()} unlabelled left in Collin`;
-    await view.goTo(currentPatch.geometry.extent.expand(3));
+    if (zoom) await view.goTo(currentPatch.geometry.extent.expand(3));
     const lv = await view.whenLayerView(candidateLayer);
     if (labelHighlight) labelHighlight.remove();
     labelHighlight = lv.highlight(currentPatch);
     showPatchOutline(currentPatch.geometry);
-    if (swipe) swipe.position = 75;                   // mostly 1951, today's imagery on the right
+    if (zoom && swipe) swipe.position = 75;          // mostly 1951, today's imagery on the right
   }
+
+  // While labelling, clicking a Collin patch on the map makes it the patch to label.
+  view.on("click", async (event) => {
+    if (!labelLayer || !candidateLayer) return;
+    event.stopPropagation();
+    const hit = await view.hitTest(event, { include: [candidateLayer] });
+    const g = hit.results.find((r) => r.graphic && r.graphic.layer === candidateLayer)?.graphic;
+    if (!g) return;
+    const id = g.attributes.patch_id;
+    const res = await candidateLayer.queryFeatures({ where: `patch_id = ${id}`, outFields: ["*"], returnGeometry: true });
+    const f = res.features[0];
+    if (!f) return;
+    if (f.attributes.County !== "Collin") { document.getElementById("labelInfo").innerHTML = "Only Collin County patches can be labelled (the 1951 photos cover Collin)."; return; }
+    if (labelledIds.has(id)) { document.getElementById("labelInfo").innerHTML = `Patch <b>#${id}</b> is already labelled. Click another patch or press Skip.`; return; }
+    const where = "County = 'Collin'" + (labelledIds.size ? ` AND patch_id NOT IN (${[...labelledIds].join(",")})` : "");
+    const n = await candidateLayer.queryFeatureCount({ where });
+    await setCurrentPatch(f, n, false);
+  });
 
   function showPatchOutline(geom) {
     view.graphics.removeAll();
