@@ -329,6 +329,9 @@ require([
     });
     // clicking a county on the map selects its row
     view.on("click", async (event) => {
+      // Only at state/regional scale, and never while labelling or sketching:
+      // a click on a patch close up should not jump out to the whole county.
+      if (labelLayer || view.scale < 400000) return;
       const hit = await view.hitTest(event, { include: [counties] });
       const g = hit.results[0]?.graphic;
       if (g) { table.highlightIds.removeAll(); table.highlightIds.add(g.attributes[counties.objectIdField]); }
